@@ -1,4 +1,4 @@
-VERSION := 0.0.2
+VERSION := 0.0.3
 DEB_NAME := docker-push-latest-if-changed_$(VERSION)_all.deb
 
 .PHONY: builddeb

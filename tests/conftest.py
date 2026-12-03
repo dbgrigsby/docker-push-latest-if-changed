@@ -55,6 +55,48 @@ def fake_image_bar_name():
 
 
 @pytest.fixture
+def apt_index_images(tmp_path):
+    base_image = _build_testing_image("apt_index", with_no_cache=True)
+    image_names = []
+    container_ids = []
+    try:
+        for index_version in ("target", "source"):
+            index_path = tmp_path / f"{index_version}_InRelease"
+            index_path.write_text(f"Packages: apt-index-{index_version}\n")
+            index_path.chmod(0o644)
+            container_id = subprocess.check_output(
+                ("docker", "create", base_image),
+                encoding="utf-8",
+            )
+            container_id = container_id.strip()
+            container_ids.append(container_id)
+            subprocess.check_call((
+                "docker",
+                "cp",
+                str(index_path),
+                f"{container_id}:/var/lib/apt/lists/yelp_InRelease",
+            ))
+            image_name = _get_name_with_random_suffix("apt_index")
+            subprocess.check_call(
+                ("docker", "commit", container_id, image_name)
+            )
+            image_names.append(image_name)
+            subprocess.check_call(("docker", "rm", container_id))
+            container_ids.remove(container_id)
+        yield tuple(image_names)
+    finally:
+        for container_id in container_ids:
+            subprocess.call(
+                ("docker", "rm", "--force", container_id),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        for image_name in image_names:
+            _delete_image(image_name)
+        _delete_image(base_image)
+
+
+@pytest.fixture
 def dummy_deb_nginx():
     image_name = _build_testing_image('dummy_deb_nginx')
     port = reserve()
@@ -126,15 +168,22 @@ def _build_testing_image(
 ):
     randomized_image_name = _get_name_with_random_suffix(image_name)
     dockerfile_path = f'{TESTING_IMAGES_PATH}/{image_name}'
-    build_command = (
-        'docker', 'build', dockerfile_path, '-t', randomized_image_name
-    )
+    build_command = [
+        "docker",
+        "buildx",
+        "build",
+        "--provenance=false",
+        "--load",
+        "--tag",
+        randomized_image_name,
+    ]
     if with_no_cache:
-        build_command += ('--no-cache',)
+        build_command.append("--no-cache")
     if build_arguments:
         for arg, value in build_arguments.items():
-            build_command += ('--build-arg', f'{arg}={value}')
-    subprocess.check_call(build_command)
+            build_command.extend(("--build-arg", f"{arg}={value}"))
+    build_command.append(dockerfile_path)
+    subprocess.check_call(tuple(build_command))
     return randomized_image_name
 
 

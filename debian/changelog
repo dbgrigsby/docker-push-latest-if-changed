@@ -1,3 +1,9 @@
+docker-push-latest-if-changed (0.0.3) bionic; urgency=medium
+
+  * Optionally compare APT package marks and package-list contents
+
+ -- Daniel Grigsby <dgrigsby@yelp.com>  Tue, 01 Dec 2026 23:40:04 -0800
+
 docker-push-latest-if-changed (0.0.2) bionic; urgency=medium
 
   * Correct log line not interpolating default target value

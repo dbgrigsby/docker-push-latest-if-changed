@@ -41,7 +41,7 @@ The tool makes its decision based on the following things:
 
 ### Checksum of `docker history` commands
 
-`docker history` usefully includes hashes of `ADD`ed / `COPY`d files along with commands.
+`docker history` returns the `CreatedBy` lines this tool hashes; it does not compare image IDs or rootfs layer digests. Some builders include content hashes in `ADD`/`COPY` lines, but BuildKit can show the same line when copied content changes. In that case, this heuristic does not detect the content change.
 
 For example, here's the history for `debian:stretch`
 
@@ -72,6 +72,8 @@ of `dpkg -l` is produced to aid in debugging.
 
 ```
 usage: docker-push-latest-if-changed [-h] --source SOURCE [--target TARGET]
+                                     [--dry-run]
+                                     [--compare-apt-marks] [--compare-apt-lists]
 
 optional arguments:
   -h, --help       show this help message and exit
@@ -81,7 +83,22 @@ optional arguments:
                    If omitted, the image will be $repository:latest of the
                    `--source` image.
   --dry-run        Run command, but don't actually push or tag images.
+  --compare-apt-marks
+                   Also compare manually and automatically installed APT
+                   packages when checking whether images changed.
+  --compare-apt-lists
+                   Also compare APT package-list contents when checking
+                   whether images changed.
 ```
+
+The `--compare-apt-marks` option is disabled by default. When enabled, the
+tool compares `apt-mark showmanual` and `apt-mark showauto` after the Docker
+history and installed-package checks match.
+
+The `--compare-apt-lists` option is also disabled by default. When enabled, the
+tool compares regular files in `/var/lib/apt/lists`, excluding the `partial/`
+directory and `lock` file, in the source and target images after the Docker
+history, installed-package, and any enabled APT-mark checks match.
 
 ### Usage in CI
 

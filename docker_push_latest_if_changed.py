@@ -47,6 +47,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         action='store_true',
         help="Run command, but don't actually push or tag images.",
     )
+    parser.add_argument(
+        '--compare-apt-marks',
+        action='store_true',
+        help=(
+            'Also compare manually and automatically installed APT packages '
+            'when checking whether images changed.'
+        ),
+    )
+    parser.add_argument(
+        "--compare-apt-lists",
+        action="store_true",
+        help=(
+            "Also compare APT package-list contents when checking whether "
+            "images changed."
+        ),
+    )
     arguments = parser.parse_args(argv)
 
     source_image = _get_image(arguments.source)
@@ -58,6 +74,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         source_image.uri,
         target_image.uri,
         is_dry_run=arguments.dry_run,
+        compare_apt_marks=arguments.compare_apt_marks,
+        compare_apt_lists=arguments.compare_apt_lists,
     )
     return 0
 
@@ -109,7 +127,9 @@ def _docker_push_latest_if_changed(
     source: str,
     target: str,
     *,
-    is_dry_run: bool
+    is_dry_run: bool,
+    compare_apt_marks: bool,
+    compare_apt_lists: bool,
 ) -> None:
     print('Pushing source image')
     _push_image(source, is_dry_run=is_dry_run)
@@ -124,7 +144,12 @@ def _docker_push_latest_if_changed(
         _tag_image(source, target, is_dry_run=is_dry_run)
         _push_image(target, is_dry_run=is_dry_run)
     else:
-        if _has_image_changed(source, target):
+        if _has_image_changed(
+            source,
+            target,
+            compare_apt_marks=compare_apt_marks,
+            compare_apt_lists=compare_apt_lists,
+        ):
             print('Image has changed. Pushing a new image.')
             _tag_image(source, target, is_dry_run=is_dry_run)
             _push_image(target, is_dry_run=is_dry_run)
@@ -162,12 +187,36 @@ def _push_image(image_uri: str, *, is_dry_run: bool) -> None:
         _check_output_and_print(push_command)
 
 
-def _has_image_changed(source: str, target: str) -> bool:
+def _has_image_changed(
+    source: str,
+    target: str,
+    *,
+    compare_apt_marks: bool = False,
+    compare_apt_lists: bool = False,
+) -> bool:
     source_key = _get_image_key(source)
     target_key = _get_image_key(target)
     print(f'Source key: {source_key}')
     print(f'Target key: {target_key}')
-    return source_key != target_key
+    if source_key != target_key:
+        return True
+    if compare_apt_marks:
+        source_apt_marks_hash = _get_apt_marks_hash(source)
+        target_apt_marks_hash = _get_apt_marks_hash(target)
+        print(f'Source APT marks hash: {source_apt_marks_hash}')
+        print(f'Target APT marks hash: {target_apt_marks_hash}')
+        if source_apt_marks_hash != target_apt_marks_hash:
+            return True
+
+    if compare_apt_lists:
+        source_apt_lists_hash = _get_apt_lists_hash(source)
+        target_apt_lists_hash = _get_apt_lists_hash(target)
+        print(f'Source APT lists hash: {source_apt_lists_hash}')
+        print(f'Target APT lists hash: {target_apt_lists_hash}')
+        if source_apt_lists_hash != target_apt_lists_hash:
+            return True
+
+    return False
 
 
 def _get_image_key(image_uri: str) -> ImageKey:
@@ -194,6 +243,36 @@ def _get_packages_hash(image_uri: str) -> str:
     packages = _run_in_image(image_uri, ('dpkg', '-l'))
     print(f'Packages for {image_uri}:\n{packages}')
     return _get_digest(packages.encode())
+
+
+def _get_apt_marks_hash(image_uri: str) -> str:
+    manual_packages = sorted(
+        _run_in_image(image_uri, ('apt-mark', 'showmanual')).splitlines()
+    )
+    automatic_packages = sorted(
+        _run_in_image(image_uri, ('apt-mark', 'showauto')).splitlines()
+    )
+    apt_marks = '\0'.join((
+        'manual',
+        '\n'.join(manual_packages),
+        'automatic',
+        '\n'.join(automatic_packages),
+    ))
+    return _get_digest(apt_marks.encode())
+
+
+def _get_apt_lists_hash(image_uri: str) -> str:
+    command = (
+        "set -euo pipefail; "
+        "export LC_ALL=C; "
+        "cd /var/lib/apt/lists; "
+        'find . -path "./partial" -prune -o -type f ! -name lock -print0 | '
+        "sort -z | "
+        "xargs -0 -r sha256sum | "
+        "sha256sum"
+    )
+    apt_lists_hash = _run_in_image(image_uri, ("bash", "-c", command))
+    return apt_lists_hash.split(maxsplit=1)[0]
 
 
 def _get_digest(blob: bytes) -> str:
